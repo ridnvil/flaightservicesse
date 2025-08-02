@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Flight Search Results</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .flight-card {
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            padding: 15px;
+            margin-bottom: 15px;
+            background-color: #f9f9f9;
+        }
+        .flight-card h3 {
+            margin-top: 0;
+            color: #0066cc;
+        }
+        .search-form {
+            background-color: #f0f8ff;
+            border: 1px solid #b0c4de;
+            border-radius: 5px;
+            padding: 20px;
+            margin-bottom: 30px;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+        }
+        .form-group input {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        .form-row {
+            display: flex;
+            gap: 15px;
+        }
+        .form-row .form-group {
+            flex: 1;
+        }
+        button {
+            background-color: #0066cc;
+            color: white;
+            border: none;
+            padding: 10px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+        button:hover {
+            background-color: #0055aa;
+        }
+        #search-status {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 4px;
+            display: none;
+        }
+        .success {
+            background-color: #dff0d8;
+            color: #3c763d;
+        }
+        .error {
+            background-color: #f2dede;
+            color: #a94442;
+        }
+    </style>
+</head>
+<body>
+    <h1>Flight Search</h1>
+    
+    <div class="search-form">
+        <form id="flight-search-form">
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="from">From (Airport Code)</label>
+                    <input type="text" id="from" name="from" placeholder="e.g. DPS" required>
+                </div>
+                <div class="form-group">
+                    <label for="to">To (Airport Code)</label>
+                    <input type="text" id="to" name="to" placeholder="e.g. CGK" required>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="date">Date</label>
+                    <input type="date" id="date" name="date" required>
+                </div>
+                <div class="form-group">
+                    <label for="passengers">Passengers</label>
+                    <input type="number" id="passengers" name="passengers" min="1" value="1" required>
+                </div>
+            </div>
+            <button type="submit">Search Flights</button>
+        </form>
+        <div id="search-status"></div>
+    </div>
+    
+    <h2>Real-time Flight Search Results</h2>
+    <div id="events"></div>
+    <script>
+        document.getElementById('flight-search-form').addEventListener('submit', function(e) {
+            e.preventDefault();
+
+            const from = document.getElementById('from').value.toUpperCase();
+            const to = document.getElementById('to').value.toUpperCase();
+            const dateInput = document.getElementById('date').value;
+            const passengers = parseInt(document.getElementById('passengers').value);
+
+            const dateObj = new Date(dateInput);
+            const year = dateObj.getFullYear();
+            const month = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const day = String(dateObj.getDate()).padStart(2, '0');
+            const formattedDate = `${year}-${month}-${day}`;
+
+            const searchData = {
+                from: from,
+                to: to,
+                date: formattedDate,
+                passengers: passengers
+            };
+
+            fetch('http://localhost:3000/api/flight/search', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(searchData)
+            })
+            .then(response => response.json())
+            .then(data => {
+                const statusDiv = document.getElementById('search-status');
+                statusDiv.style.display = 'block';
+                
+                if (data.success) {
+                    statusDiv.className = 'success';
+                    statusDiv.innerHTML = `Search request submitted successfully! Search ID: ${data.seacrch_id}`;
+
+                    document.getElementById('events').innerHTML = '<p>Searching for flights...</p>';
+
+                    if (window.eventSource) {
+                        window.eventSource.close();
+                    }
+
+                    window.eventSource = new EventSource(`http://localhost:3000/api/flight/results/${data.seacrch_id}/stream`);
+
+                    setupEventSourceListeners(window.eventSource);
+                } else {
+                    statusDiv.className = 'error';
+                    statusDiv.innerHTML = `Error: ${data.error}`;
+                }
+            })
+            .catch(error => {
+                const statusDiv = document.getElementById('search-status');
+                statusDiv.style.display = 'block';
+                statusDiv.className = 'error';
+                statusDiv.innerHTML = `Error: ${error.message}`;
+            });
+        });
+
+        function setupEventSourceListeners(eventSource) {
+            eventSource.addEventListener('flightUpdate', function(event) {
+                try {
+                    const data = JSON.parse(event.data);
+                    console.log('Flight update:', data);
+
+                    if (data.success && data.flight) {
+                        const flight = data.flight;
+                        const eventsDiv = document.getElementById('events');
+
+                        const flightCardId = `flight-${flight.id}`;
+
+                        const existingCard = document.getElementById(flightCardId);
+
+                        const flightCardHtml = `
+                            <div id="${flightCardId}" class="flight-card">
+                                <h3>${flight.airlane} - ${flight.flight_number}</h3>
+                                <p>From: ${flight.from} To: ${flight.to}</p>
+                                <p>Departure: ${flight.departure_time} Arrival: ${flight.arrival_time}</p>
+                                <p>Price: ${flight.price} ${flight.currency}</p>
+                                <p>Available: ${flight.available ? 'Yes' : 'No'}</p>
+                            </div>
+                        `;
+
+                        if (existingCard) {
+                            existingCard.outerHTML = flightCardHtml;
+                        } else {
+                            eventsDiv.innerHTML = flightCardHtml + eventsDiv.innerHTML;
+                        }
+                    }
+                } catch (e) {
+                    console.error('Error parsing flight update:', e);
+                }
+            });
+
+            eventSource.addEventListener('flightList', function(event) {
+                try {
+                    const data = JSON.parse(event.data);
+
+                    if (data.success && data.flights && data.flights.length > 0) {
+                        const eventsDiv = document.getElementById('events');
+
+                        if (data.type === 'full') {
+                            eventsDiv.innerHTML = '';
+                        }
+
+                        data.flights.forEach(flight => {
+                            const flightCardId = `flight-${flight.id}`;
+
+                            const existingCard = document.getElementById(flightCardId);
+
+                            const flightCardHtml = `
+                                <div id="${flightCardId}" class="flight-card">
+                                    <h3>${flight.airlane} - ${flight.flight_number}</h3>
+                                    <p>From: ${flight.from} To: ${flight.to}</p>
+                                    <p>Departure: ${flight.departure_time} Arrival: ${flight.arrival_time}</p>
+                                    <p>Price: ${flight.price} ${flight.currency}</p>
+                                    <p>Available: ${flight.available ? 'Yes' : 'No'}</p>
+                                </div>
+                            `;
+
+                            if (existingCard) {
+                                existingCard.outerHTML = flightCardHtml;
+                            } else {
+                                eventsDiv.innerHTML += flightCardHtml;
+                            }
+                        });
+                    }
+                } catch (e) {
+                    console.error('Error parsing flight list:', e);
+                }
+            });
+
+            eventSource.onmessage = function(event) {
+                console.log('Generic message received:', event.data);
+                try {
+                    const data = JSON.parse(event.data);
+                    console.log('Parsed data:', data);
+                } catch (e) {
+                    console.error('Error parsing generic message:', e);
+                }
+            };
+        }
+
+    </script>
+</body>
+</html>
